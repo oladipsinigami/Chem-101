@@ -16,6 +16,7 @@ const { spawn } = require('node:child_process');
 const { loadBank, publicQuestion } = require('./lib/bank');
 const { optionOrder } = require('./lib/random');
 const { Store, HttpError, ARTIFACT_KINDS } = require('./lib/store');
+const { renderPdfBuffer } = require('./lib/pdf');
 
 const ROOT = path.resolve(__dirname, '..');
 const DATA_ROOT = process.env.CHEM_DATA_ROOT
@@ -58,9 +59,9 @@ const rendering = new Set();
 // disappears with it. Running examinations there without a shared store would
 // silently lose answers, so those endpoints refuse instead.
 const STORAGE_REQUIRED = Boolean(process.env.VERCEL) && !store.remote;
-const SERVERLESS_PDF = Boolean(process.env.VERCEL) && !process.env.CHEM_ENABLE_PDF;
-const SERVERLESS_PDF_MESSAGE =
-  'Your record is stored and is prepared by the Examinations Office; it is not downloadable from this deployment.';
+const USE_NODE_PDF =
+  (Boolean(process.env.VERCEL) && !process.env.CHEM_ENABLE_PDF) ||
+  process.env.CHEM_PDF_ENGINE === 'node';
 const STATE_ROUTES = new Set([
   '/api/entry',
   '/api/attempt',
@@ -69,7 +70,6 @@ const STATE_ROUTES = new Set([
   '/api/position',
   '/api/submit',
   '/api/receipt',
-  '/api/review',
 ]);
 const STORAGE_HELP =
   'This deployment has no shared storage, so an attempt would be lost between requests. Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN on the project, then redeploy.';
@@ -235,12 +235,12 @@ async function requireAttempt(req) {
 }
 
 /**
- * Rendering is slow, so a normal server returns the response first. On a
- * serverless host the renderer does not exist, so the failure is recorded
- * before responding — otherwise the receipt would poll "Preparing…" forever.
+ * Rendering via Python+Chromium is slow, so a normal server returns first.
+ * In serverless / pure-Node mode PDFs render fast in-process so we prepare
+ * artifact metadata synchronously before returning the receipt.
  */
 async function offerArtifacts(id, kinds = ARTIFACT_KINDS) {
-  if (SERVERLESS_PDF) await generateArtifacts(id, kinds);
+  if (USE_NODE_PDF) await generateArtifacts(id, kinds, { retryFailed: true });
   else void generateArtifacts(id, kinds);
 }
 
@@ -260,13 +260,34 @@ async function generateArtifacts(id, kinds = ARTIFACT_KINDS, { retryFailed = fal
   }
   const wanted = eligible;
 
-  if (SERVERLESS_PDF) {
-    for (const kind of wanted) {
-      rendering.delete(`${id}:${kind}`);
-      store.setArtifact(id, kind, {
-        state: 'failed',
-        error: SERVERLESS_PDF_MESSAGE,
-      });
+  if (USE_NODE_PDF) {
+    try {
+      const snapshot = await store.readSnapshot(id);
+      if (!snapshot) throw new Error('Submission snapshot was not found.');
+      for (const kind of wanted) {
+        const rendered = await renderPdfBuffer(kind, snapshot, { root: ROOT, fontsDir: FONTS_DIR });
+        if (!store.remote) {
+          const outFile = store.artifactFile(id, kind).file;
+          fs.mkdirSync(path.dirname(outFile), { recursive: true });
+          fs.writeFileSync(outFile, rendered.buffer);
+        }
+        store.setArtifact(id, kind, {
+          state: 'ready',
+          pages: rendered.pages,
+          filename: rendered.filename,
+          bytes: rendered.bytes,
+          error: null,
+        });
+      }
+    } catch (error) {
+      for (const kind of wanted) {
+        store.setArtifact(id, kind, {
+          state: 'failed',
+          error: (error && error.message ? error.message : 'PDF rendering failed.').slice(0, 500),
+        });
+      }
+    } finally {
+      for (const kind of wanted) rendering.delete(`${id}:${kind}`);
     }
     await store.flush();
     return;
@@ -497,14 +518,13 @@ async function handleRequest(req, res) {
     if (req.method === 'POST' && pathname === '/api/submit') {
       const { id } = await requireAttempt(req);
       await store.ensureExpired(id);
-      const { attempt, snapshot, alreadySubmitted } = await store.submit(id);
+      const { attempt, alreadySubmitted } = await store.submit(id);
       await store.flush();
       if (!alreadySubmitted) await offerArtifacts(id);
-      const receiptSnapshot = snapshot || (await store.readSnapshot(attempt.id));
       return sendJson(res, 200, {
         status: 'submitted',
         alreadySubmitted,
-        receipt: store.receipt(attempt.id, receiptSnapshot),
+        receipt: store.receipt(attempt.id),
       });
     }
 
@@ -514,17 +534,8 @@ async function handleRequest(req, res) {
       await store.flush();
       await offerArtifacts(id);
       await store.flush();
-      const snapshot = await store.readSnapshot(id);
-      const receipt = store.receipt(id, snapshot);
+      const receipt = store.receipt(id);
       return sendJson(res, 200, receipt);
-    }
-
-    if (req.method === 'GET' && pathname === '/api/review') {
-      const { id } = await requireAttempt(req);
-      await store.ensureExpired(id);
-      await store.flush();
-      const snapshot = await store.readSnapshot(id);
-      return sendJson(res, 200, store.review(id, snapshot));
     }
 
     const artifactMatch = /^\/api\/artifacts\/(official|review)(\/retry)?$/.exec(pathname);
@@ -549,6 +560,21 @@ async function handleRequest(req, res) {
         const row = attempt.artifacts[kind];
         if (!row || row.state !== 'ready') {
           throw new HttpError(409, row?.error || 'This document is still being prepared.');
+        }
+        if (USE_NODE_PDF || store.remote) {
+          const snapshot = await store.readSnapshot(id);
+          if (!snapshot) throw new HttpError(404, 'Submission snapshot was not found.');
+          const rendered = await renderPdfBuffer(kind, snapshot, { root: ROOT, fontsDir: FONTS_DIR });
+          res.writeHead(200, {
+            'Content-Type': 'application/pdf',
+            'Content-Length': rendered.buffer.length,
+            'Content-Disposition': `attachment; filename="${rendered.filename}"`,
+            'Cache-Control': 'no-store',
+          });
+          res.end(rendered.buffer);
+          store.markDownloaded(id, kind);
+          await store.flush();
+          return;
         }
         const { file, filename } = store.artifactFile(id, kind);
         if (!fs.existsSync(file)) {
@@ -596,9 +622,11 @@ if (!process.env.VERCEL) {
   const HOST = process.env.HOST || '127.0.0.1';
 
   server.listen(PORT, HOST, () => {
+    const addr = server.address();
+    const boundPort = addr && typeof addr === 'object' ? addr.port : PORT;
     console.log(`Chemistry 101 CBT · bank ${bank.version} · ${bank.items.length} items · paper ${CONFIG.paperLength}`);
     console.log(`Storage: ${store.remote ? 'shared Redis' : 'local filesystem'}`);
-    console.log(`Open http://${HOST}:${PORT}`);
+    console.log(`Open http://${HOST}:${boundPort}`);
     void (async () => {
       await storeReady;
       const recover = await store.incompleteArtifacts();

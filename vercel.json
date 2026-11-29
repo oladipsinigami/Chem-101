@@ -3,7 +3,7 @@
   "cleanUrls": true,
   "functions": {
     "api/index.js": {
-      "includeFiles": "bank/**"
+      "includeFiles": "{bank/**,assets/fonts/**,app/public/seal.png}"
     }
   },
   "rewrites": [
