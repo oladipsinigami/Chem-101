@@ -10,8 +10,16 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
+
+let cachedPDFDocument = null;
+async function getPDFDocument() {
+  if (!cachedPDFDocument) {
+    const mod = await import('pdfkit');
+    cachedPDFDocument = mod.default || mod;
+  }
+  return cachedPDFDocument;
+}
 
 const MM = 72 / 25.4;
 const PAGE_W = 595.28; // A4 width in pt
@@ -726,6 +734,7 @@ async function renderPdfBuffer(kind, snapshot, options = {}) {
   const reference = snapshot.reference;
   const meta = DOC_META[kind];
 
+  const PDFDocument = await getPDFDocument();
   const doc = new PDFDocument({
     size: 'A4',
     margin: 0,
