@@ -305,10 +305,10 @@ test('multi-course store isolates attempts per course and mode and renders MTH 1
   const mthExam = (await store.createAttempt({ candidateId: 'MULTI-01', courseId: 'mth101-exam' })).attempt;
   assert.equal(new Set([che.id, mthTest.id, mthExam.id]).size, 3);
   assert.equal(che.durationMinutes, 15);
-  assert.equal(mthTest.durationMinutes, 20);
+  assert.equal(mthTest.durationMinutes, 10);
   assert.equal(mthExam.durationMinutes, 20);
-  assert.equal(mthTest.paper.length, 40);
-  assert.equal(mthExam.paper.length, 40);
+  assert.equal(mthTest.paper.length, 20);
+  assert.equal(mthExam.paper.length, 30);
 
   for (const id of mthTest.paper) {
     assert.ok(['set-theory-induction', 'quadratics-polynomials', 'partial-fractions'].includes(banks['mth101-test'].byId.get(id).topic));
@@ -322,7 +322,8 @@ test('multi-course store isolates attempts per course and mode and renders MTH 1
   assert.match(testSnap.reference, /^MT101T-[A-Z2-9]{5}$/);
   assert.equal(testSnap.exam.courseCode, 'MTH 101');
   assert.equal(testSnap.exam.paperTitle, 'Mock Test');
-  assert.equal(testSnap.exam.durationMinutes, 20);
+  assert.equal(testSnap.exam.durationMinutes, 10);
+  assert.equal(testSnap.exam.questions, 20);
 
   store.saveAnswer(mthExam.id, 1, 0);
   const { snapshot: examSnap } = await store.submit(mthExam.id);

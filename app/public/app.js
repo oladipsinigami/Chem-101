@@ -31,8 +31,8 @@ const DEFAULT_COURSES = {
     mode: 'test',
     modeLabel: 'Mock Test',
     modeHint: 'Set theory, quadratics & partial fractions',
-    durationMinutes: 20,
-    paperLength: 40,
+    durationMinutes: 10,
+    paperLength: 20,
     placeholder: 'NIF/MTH/00000',
   },
   'mth101-exam': {
@@ -45,7 +45,7 @@ const DEFAULT_COURSES = {
     modeLabel: 'Mock Exam',
     modeHint: 'Trigonometry, sequences & binomial theorem',
     durationMinutes: 20,
-    paperLength: 40,
+    paperLength: 30,
     placeholder: 'NIF/MTH/00000',
   },
 };

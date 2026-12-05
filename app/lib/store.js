@@ -121,7 +121,7 @@ class Store {
       modeLabel: (meta && meta.modeLabel) || null,
       modeHint: (meta && meta.modeHint) || null,
       durationMinutes: isDefault ? this.config.durationMinutes : (meta && meta.durationMinutes) || this.config.durationMinutes,
-      paperLength: this.config.paperLength,
+      paperLength: isDefault ? this.config.paperLength : (meta && meta.paperLength) || this.config.paperLength,
       refPrefix: (meta && meta.refPrefix) || 'CH101',
       placeholder: (meta && meta.placeholder) || 'NIF/CHE/00000',
       topics: (bank && bank.topics) || (meta && meta.topics),
@@ -197,7 +197,7 @@ class Store {
     const seed = newSeed();
     const paper = drawPaper(bank.items, {
       seed,
-      length: this.config.paperLength,
+      length: course.paperLength,
       drawable: bank.drawable,
       topics: course.topics,
     });

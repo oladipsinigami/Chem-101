@@ -240,11 +240,12 @@ test('node PDF engine serves ready PDFs directly from stored snapshots', async (
     assert.equal(examInfo.courseId, 'mth101-exam');
     assert.equal(examInfo.courseCode, 'MTH 101');
     assert.equal(examInfo.durationMinutes, 20);
+    assert.equal(examInfo.paperLength, 30);
     assert.equal(examInfo.courses.length, 3);
 
     for (const mode of [
-      { id: 'mth101-test', refRe: /^MT101T-[A-Z2-9]{5}$/, dispRe: /MTH101-mock-test-/ },
-      { id: 'mth101-exam', refRe: /^MT101E-[A-Z2-9]{5}$/, dispRe: /MTH101-mock-exam-/ },
+      { id: 'mth101-test', dur: 10, len: 20, refRe: /^MT101T-[A-Z2-9]{5}$/, dispRe: /MTH101-mock-test-/ },
+      { id: 'mth101-exam', dur: 20, len: 30, refRe: /^MT101E-[A-Z2-9]{5}$/, dispRe: /MTH101-mock-exam-/ },
     ]) {
       const mthEntry = await fetch(urlBase + '/api/entry', {
         method: 'POST',
@@ -255,8 +256,8 @@ test('node PDF engine serves ready PDFs directly from stored snapshots', async (
       const mthCookie = cookieFrom({ headers: mthEntry.headers });
       const mthStart = await mthEntry.json();
       assert.equal(mthStart.attempt.exam.courseCode, 'MTH 101');
-      assert.equal(mthStart.attempt.durationMinutes, 20);
-      assert.equal(mthStart.attempt.questions.length, 40);
+      assert.equal(mthStart.attempt.durationMinutes, mode.dur);
+      assert.equal(mthStart.attempt.questions.length, mode.len);
 
       await fetch(urlBase + '/api/answer', {
         method: 'POST',
