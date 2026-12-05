@@ -4,14 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { render } = require('./chem');
+const { COURSES } = require('./courses');
 
-const TOPIC_LABELS = {
-  'atomic-structure': 'Atomic structure',
-  'electronic-structure': 'Electronic structure',
-  stoichiometry: 'Stoichiometry',
-  equilibrium: 'Equilibrium',
-  kinetics: 'Kinetics',
-};
+const TOPIC_LABELS = COURSES.che101.topicLabels;
 
 function canonicalHash(bank, overrides) {
   const canonical = JSON.stringify({ bank, overrides });
@@ -160,9 +155,66 @@ function publicQuestion(bankItem, order, n) {
   };
 }
 
+function loadMthBank(options = {}) {
+  const root = options.root || path.resolve(__dirname, '..', '..');
+  const bankPath = options.bankPath || path.join(root, 'bank', 'mth101-bank.json');
+  const manifestPath = options.manifestPath || path.join(root, 'bank', 'mth101-manifest.json');
+  const bank = JSON.parse(fs.readFileSync(bankPath, 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+  if (!Array.isArray(bank) || bank.length === 0) throw new Error('mth101 bank must be a non-empty list');
+  if (manifest.items !== bank.length) throw new Error('mth101 manifest item count does not match bank');
+
+  const labels = COURSES.mth101.topicLabels;
+  const byId = new Map();
+  const seenStems = new Set();
+  const enriched = bank.map((item) => {
+    if (!item.id || byId.has(item.id)) throw new Error(`duplicate or missing id ${item.id}`);
+    if (!Array.isArray(item.options) || item.options.length < 2 || item.options.length > 6) {
+      throw new Error(`${item.id}: option count out of range`);
+    }
+    if (!Number.isInteger(item.answer) || item.answer < 0 || item.answer >= item.options.length) {
+      throw new Error(`${item.id}: answer index out of range`);
+    }
+    if (!labels[item.topic]) throw new Error(`${item.id}: unknown MTH 101 topic ${item.topic}`);
+    const stemKey = item.stem.trim().toLowerCase();
+    if (seenStems.has(stemKey)) throw new Error(`${item.id}: duplicate stem`);
+    seenStems.add(stemKey);
+
+    const row = {
+      ...item,
+      topicLabel: labels[item.topic],
+      stemHtml: item.stem_html || item.stem,
+      optionsHtml: item.options_html || item.options,
+      optionShuffle: item.option_shuffle !== undefined ? Boolean(item.option_shuffle) : true,
+    };
+    byId.set(item.id, row);
+    return row;
+  });
+
+  return {
+    items: enriched,
+    byId,
+    manifest,
+    displayManifest: { ...manifest, typeset_required: [] },
+    drawable: new Set(enriched.map((i) => i.id)),
+    version: manifest.bank_version,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function loadAllBanks(options = {}) {
+  return {
+    che101: loadBank(options),
+    mth101: loadMthBank(options),
+  };
+}
+
 module.exports = {
   TOPIC_LABELS,
   loadBank,
+  loadMthBank,
+  loadAllBanks,
   publicQuestion,
   canonicalHash,
 };

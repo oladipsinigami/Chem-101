@@ -1,0 +1,27 @@
+{
+  "manifest_version": "2.0",
+  "course": "MTH 101",
+  "sources": [
+    "MTH 101 Mock Test with asterisk.pdf",
+    "MTH 101 Mock Exam Question (with test questions).pdf"
+  ],
+  "bank_version": "b85bf4d7",
+  "sha256": "b85bf4d75298e20b12d40ff53d9ccac707f3c06cba43754706195ad78274e3e0",
+  "items": 275,
+  "drawable": 275,
+  "pdf1_count": 150,
+  "pdf2_count": 126,
+  "duplicates_removed": 1,
+  "topics": {
+    "set-theory-induction": 50,
+    "quadratics-polynomials": 51,
+    "partial-fractions": 25,
+    "trigonometry": 49,
+    "sequences-series": 50,
+    "binomial-theorem": 50
+  },
+  "option_counts": {
+    "4": 274,
+    "5": 1
+  }
+}

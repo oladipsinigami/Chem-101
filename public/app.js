@@ -8,11 +8,29 @@
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const LETTERS = 'ABCDEF';
+const DEFAULT_COURSES = {
+  che101: {
+    id: 'che101',
+    code: 'CHE 101',
+    title: 'Chemistry 101',
+    paperTitle: 'Mid-semester CBT',
+    placeholder: 'NIF/CHE/00000',
+  },
+  mth101: {
+    id: 'mth101',
+    code: 'MTH 101',
+    title: 'Elementary Mathematics I',
+    paperTitle: 'Mid-semester CBT',
+    placeholder: 'NIF/MTH/00000',
+  },
+};
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   view: 'entry',
+  courses: [],
+  courseId: 'che101',
   attempt: null,
   questions: [],
   total: 0,
@@ -175,6 +193,56 @@ function showEntry() {
   if (id && !id.value) id.focus({ preventScroll: true });
 }
 
+function courseInfo(courseId) {
+  const found = state.courses.find((c) => c.id === courseId);
+  if (found) return found;
+  return DEFAULT_COURSES[courseId] || DEFAULT_COURSES.che101;
+}
+
+function renderCoursePicker(courses) {
+  const picker = $('course-picker');
+  if (!picker || !Array.isArray(courses) || !courses.length) return;
+  picker.innerHTML = '';
+  for (const course of courses) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'course-opt';
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(course.id === state.courseId));
+    btn.dataset.course = course.id;
+
+    const code = document.createElement('span');
+    code.className = 'course-opt-code';
+    code.textContent = course.code;
+
+    const title = document.createElement('span');
+    title.className = 'course-opt-title';
+    title.textContent = course.title;
+
+    btn.appendChild(code);
+    btn.appendChild(title);
+    picker.appendChild(btn);
+  }
+}
+
+function selectCourse(courseId) {
+  const course = courseInfo(courseId);
+  state.courseId = course.id;
+  const picker = $('course-picker');
+  if (picker) {
+    for (const btn of picker.querySelectorAll('[data-course]')) {
+      const active = btn.dataset.course === course.id;
+      btn.setAttribute('aria-checked', String(active));
+    }
+  }
+  $('entry-eyebrow').textContent = `${course.code} · Computer-based examination`;
+  $('entry-title').textContent = course.title;
+  $('candidate-id').placeholder = course.placeholder || 'NIF/CHE/00000';
+  $('bar-course').textContent = course.code;
+  $('bar-title').textContent = course.title;
+  document.title = `${course.code} — Computer-based examination`;
+}
+
 /* The entry sheet states the configured paper length and duration. */
 async function applyExamFacts() {
   try {
@@ -182,9 +250,11 @@ async function applyExamFacts() {
     if (!exam || !exam.paperLength) return;
     $('fact-questions').textContent = `${exam.paperLength} questions`;
     $('fact-duration').textContent = `${exam.durationMinutes} minutes`;
-    $('bar-course').textContent = exam.courseCode;
-    $('bar-title').textContent = exam.courseTitle;
-    document.title = `${exam.courseCode} — Computer-based examination`;
+    if (Array.isArray(exam.courses) && exam.courses.length) {
+      state.courses = exam.courses;
+      renderCoursePicker(exam.courses);
+    }
+    selectCourse(exam.courseId || state.courseId);
   } catch {
     /* the static figures in the markup are the documented default */
   }
@@ -193,6 +263,15 @@ async function applyExamFacts() {
 /* ------------------------------------------------------------------ entry */
 
 function wireEntry() {
+  const picker = $('course-picker');
+  if (picker) {
+    picker.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-course]');
+      if (!btn) return;
+      selectCourse(btn.dataset.course);
+    });
+  }
+
   $('entry-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const errorBox = $('entry-error');
@@ -208,7 +287,7 @@ function wireEntry() {
     try {
       const payload = await api('/api/entry', {
         method: 'POST',
-        body: { candidateId },
+        body: { candidateId, courseId: state.courseId },
       });
       if (payload.status === 'submitted') {
         await showReceipt();
@@ -251,6 +330,8 @@ function startExam(attempt) {
 
   $('bar-course').textContent = attempt.exam.courseCode;
   $('bar-title').textContent = attempt.exam.courseTitle;
+  document.title = `${attempt.exam.courseCode} — Computer-based examination`;
+  state.courseId = attempt.courseId || attempt.exam.courseId || state.courseId;
   $('folio-of').textContent = `of ${state.total}`;
   $('rail-count').textContent = `0 of ${state.total}`;
   $('rail').classList.toggle('wide', state.total > 72);
@@ -977,6 +1058,7 @@ function paintReceipt(receipt) {
   $('receipt-eyebrow').textContent = expired
     ? `${receipt.exam.courseCode} · Submitted automatically`
     : `${receipt.exam.courseCode} · Submission complete`;
+  document.title = `${receipt.exam.courseCode} — Computer-based examination`;
   $('receipt-title').textContent = expired ? 'Time is up' : 'Exam submitted';
   $('receipt-sub').textContent = expired
     ? 'Your answers were submitted automatically. Results are issued as PDFs and are never shown on screen.'

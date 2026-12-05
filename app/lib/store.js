@@ -13,6 +13,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { drawPaper, optionOrder, newSeed, reference: makeReference } = require('./random');
 const { scoreAttempt } = require('./scoring');
+const { DEFAULT_COURSE_ID, getCourse } = require('./courses');
 const { createBackend } = require('./storage');
 const { writeJsonAtomic } = require('./storage/file');
 
@@ -26,14 +27,22 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function normaliseKey(candidateId) {
-  return String(candidateId).trim().toUpperCase();
+function normaliseKey(candidateId, courseId = DEFAULT_COURSE_ID) {
+  const base = String(candidateId).trim().toUpperCase();
+  const course = String(courseId || DEFAULT_COURSE_ID).trim().toLowerCase() || DEFAULT_COURSE_ID;
+  return course === DEFAULT_COURSE_ID ? base : `${course}:${base}`;
 }
 
 class Store {
-  constructor({ root, bank, config, backend }) {
+  constructor({ root, bank, banks, config, backend }) {
     this.root = root;
-    this.bank = bank;
+    if (banks && typeof banks === 'object') {
+      this.banks = { ...banks };
+      this.bank = this.banks[DEFAULT_COURSE_ID] || Object.values(this.banks)[0];
+    } else {
+      this.bank = bank;
+      this.banks = bank ? { [DEFAULT_COURSE_ID]: bank } : {};
+    }
     this.config = {
       paperLength: config.paperLength,
       durationMinutes: config.durationMinutes,
@@ -76,8 +85,40 @@ class Store {
     return attempt;
   }
 
-  async hydrateCandidate(candidateId) {
-    const key = normaliseKey(candidateId);
+  resolveCourseId(courseId) {
+    const raw = String(courseId || '').trim().toLowerCase();
+    if (!raw) return DEFAULT_COURSE_ID;
+    if (!Object.prototype.hasOwnProperty.call(this.banks, raw)) {
+      throw new HttpError(400, 'Selected course is not available.');
+    }
+    return raw;
+  }
+
+  bankFor(courseId) {
+    const id = this.resolveCourseId(courseId);
+    return this.banks[id] || this.bank;
+  }
+
+  courseFor(courseId) {
+    const id = this.resolveCourseId(courseId);
+    const meta = getCourse(id);
+    const bank = this.bankFor(id);
+    const isDefault = id === DEFAULT_COURSE_ID;
+    return {
+      id,
+      code: (isDefault && this.config.courseCode) || (meta && meta.code) || 'CHE 101',
+      title: (isDefault && this.config.courseTitle) || (meta && meta.title) || 'Chemistry 101',
+      paperTitle: (isDefault && this.config.paperTitle) || (meta && meta.paperTitle) || 'Mid-semester CBT',
+      refPrefix: (meta && meta.refPrefix) || 'CH101',
+      placeholder: (meta && meta.placeholder) || 'NIF/CHE/00000',
+      topics: (bank && bank.topics) || (meta && meta.topics),
+      topicLabels: (bank && bank.topicLabels) || (meta && meta.topicLabels) || {},
+    };
+  }
+
+  async hydrateCandidate(candidateId, courseId = DEFAULT_COURSE_ID) {
+    const resolved = this.resolveCourseId(courseId);
+    const key = normaliseKey(candidateId, resolved);
     const id = await this.backend.findIdByCandidate(key);
     if (!id) return null;
     return this.hydrate(id);
@@ -117,8 +158,8 @@ class Store {
     return structuredClone(this.attempts.get(id));
   }
 
-  async findByCandidate(candidateId) {
-    const attempt = await this.hydrateCandidate(candidateId);
+  async findByCandidate(candidateId, courseId = DEFAULT_COURSE_ID) {
+    const attempt = await this.hydrateCandidate(candidateId, courseId);
     return attempt ? structuredClone(attempt) : null;
   }
 
@@ -126,6 +167,7 @@ class Store {
 
   async createAttempt(input) {
     const candidateId = String(input.candidateId || '').trim();
+    const courseId = this.resolveCourseId(input.courseId);
     const name = String(input.name || '').trim();
     const programme = String(input.programme || '').trim();
     const cohort = String(input.cohort || '').trim();
@@ -134,17 +176,20 @@ class Store {
     if (name.length > 120) throw new HttpError(400, 'Name is too long.');
     if (programme.length > 120 || cohort.length > 40) throw new HttpError(400, 'Programme or cohort is too long.');
 
-    const existing = await this.hydrateCandidate(candidateId);
+    const existing = await this.hydrateCandidate(candidateId, courseId);
     if (existing) return { attempt: existing, resumed: true };
 
+    const course = this.courseFor(courseId);
+    const bank = this.bankFor(courseId);
     const seed = newSeed();
-    const paper = drawPaper(this.bank.items, {
+    const paper = drawPaper(bank.items, {
       seed,
       length: this.config.paperLength,
-      drawable: this.bank.drawable,
+      drawable: bank.drawable,
+      topics: course.topics,
     });
     const displayAnswers = paper.map((id) => {
-      const item = this.bank.byId.get(id);
+      const item = bank.byId.get(id);
       return optionOrder(item, seed).displayAnswer;
     });
 
@@ -152,10 +197,11 @@ class Store {
     const deadline = new Date(startedAt.getTime() + this.config.durationMinutes * 60_000);
     const attempt = {
       id: `att_${crypto.randomBytes(8).toString('hex')}`,
-      candidateKey: normaliseKey(candidateId),
+      courseId,
+      candidateKey: normaliseKey(candidateId, courseId),
       candidate: { id: candidateId, name, programme, cohort },
       seed,
-      bankVersion: this.bank.version,
+      bankVersion: bank.version,
       paperLength: paper.length,
       durationMinutes: this.config.durationMinutes,
       createdAt: startedAt.toISOString(),
@@ -196,7 +242,8 @@ class Store {
       throw new HttpError(400, 'Question number is outside this paper.');
     }
     if (displayIndex !== null) {
-      const item = this.bank.byId.get(attempt.paper[position - 1]);
+      const bank = this.bankFor(attempt.courseId);
+      const item = bank.byId.get(attempt.paper[position - 1]);
       if (!Number.isInteger(displayIndex) || displayIndex < 0 || displayIndex >= item.options.length) {
         throw new HttpError(400, 'That option does not exist on this question.');
       }
@@ -242,9 +289,9 @@ class Store {
     return submitted;
   }
 
-  async _newReference() {
+  async _newReference(prefix = 'CH101') {
     for (let i = 0; i < 100; i += 1) {
-      const candidate = makeReference();
+      const candidate = makeReference(prefix);
       if (await this.backend.claimReference(candidate)) return candidate;
     }
     throw new Error('could not allocate a unique reference');
@@ -256,13 +303,15 @@ class Store {
       return { attempt: structuredClone(attempt), alreadySubmitted: true };
     }
 
-    const result = scoreAttempt(attempt, this.bank);
-    const reference = await this._newReference();
+    const course = this.courseFor(attempt.courseId);
+    const bank = this.bankFor(attempt.courseId);
+    const result = scoreAttempt(attempt, bank);
+    const reference = await this._newReference(course.refPrefix);
     const submittedAt = new Date();
     const timeExpired = auto || submittedAt.getTime() >= Date.parse(attempt.deadline);
 
     const questions = result.questions.map((scored) => {
-      const item = this.bank.byId.get(scored.ref);
+      const item = bank.byId.get(scored.ref);
       const order = optionOrder(item, attempt.seed).order;
       const letters = 'ABCDEF';
       return {
@@ -293,9 +342,10 @@ class Store {
       exam: {
         institution: this.config.institution,
         office: this.config.office,
-        courseCode: this.config.courseCode,
-        courseTitle: this.config.courseTitle,
-        paperTitle: this.config.paperTitle,
+        courseId: course.id,
+        courseCode: course.code,
+        courseTitle: course.title,
+        paperTitle: course.paperTitle,
         date: submittedAt.toISOString(),
         startedAt: attempt.startedAt,
         durationMinutes: attempt.durationMinutes,
@@ -373,30 +423,35 @@ class Store {
     }
     const attempt = this.attempts.get(id);
     if (!attempt || !attempt.submitted || !attempt.reference) throw new HttpError(404, 'No result for this attempt.');
+    const course = this.courseFor(attempt.courseId);
+    const filename = this.filenameFor(attempt.reference, kind, course.code);
     return {
       attempt,
-      file: path.join(this.resultsDir, this.filenameFor(attempt.reference, kind)),
-      filename: this.filenameFor(attempt.reference, kind),
+      file: path.join(this.resultsDir, filename),
+      filename,
     };
   }
 
-  filenameFor(reference, kind) {
-    return `CHE101-mid-semester-${ARTIFACT_SUFFIX[kind]}-${reference}.pdf`;
+  filenameFor(reference, kind, courseCode = this.config.courseCode) {
+    const slug = String(courseCode || 'CHE 101').replace(/[^A-Za-z0-9]+/g, '').toUpperCase() || 'CHE101';
+    return `${slug}-mid-semester-${ARTIFACT_SUFFIX[kind]}-${reference}.pdf`;
   }
 
   receipt(id) {
     const attempt = this.attempts.get(id);
     if (!attempt) throw new HttpError(404, 'This examination attempt was not found.');
     if (!attempt.submitted) throw new HttpError(409, 'This examination has not been submitted.');
+    const course = this.courseFor(attempt.courseId);
     return {
       reference: attempt.reference,
       submittedAt: attempt.submittedAt,
       timeExpired: attempt.timeExpired,
       candidate: { id: attempt.candidate.id, name: attempt.candidate.name },
       exam: {
-        courseCode: this.config.courseCode,
-        courseTitle: this.config.courseTitle,
-        paperTitle: this.config.paperTitle,
+        courseId: course.id,
+        courseCode: course.code,
+        courseTitle: course.title,
+        paperTitle: course.paperTitle,
         questions: attempt.paper.length,
       },
       answered: Object.keys(attempt.answers).length,

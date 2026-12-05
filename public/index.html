@@ -38,9 +38,9 @@
           <span class="nm-sub">Students (CCF-NIFES)</span>
         </div>
       </div>
-      <p class="label" style="margin-top:26px;">CHE 101 · Computer-based examination</p>
+      <p class="label" id="entry-eyebrow" style="margin-top:26px;">CHE 101 · Computer-based examination</p>
       <h1 id="entry-title">Chemistry 101</h1>
-      <p class="sub">Mid-semester examination. Enter your candidate ID to begin.</p>
+      <p class="sub">Mid-semester examination. Select a course and enter your candidate ID to begin.</p>
       <div class="facts">
         <span id="fact-questions">40 questions</span>
         <span id="fact-duration">15 minutes</span>
@@ -48,6 +48,19 @@
         <span>Results by PDF</span>
       </div>
       <form id="entry-form" novalidate>
+        <div class="field">
+          <span class="label" id="course-picker-label">Course</span>
+          <div class="course-picker" id="course-picker" role="radiogroup" aria-labelledby="course-picker-label">
+            <button class="course-opt" type="button" role="radio" aria-checked="true" data-course="che101">
+              <span class="course-opt-code">CHE 101</span>
+              <span class="course-opt-title">Chemistry 101</span>
+            </button>
+            <button class="course-opt" type="button" role="radio" aria-checked="false" data-course="mth101">
+              <span class="course-opt-code">MTH 101</span>
+              <span class="course-opt-title">Elementary Mathematics I</span>
+            </button>
+          </div>
+        </div>
         <label class="field" for="candidate-id">
           <span class="label">Candidate ID</span>
           <input id="candidate-id" name="candidateId" autocomplete="off" spellcheck="false"

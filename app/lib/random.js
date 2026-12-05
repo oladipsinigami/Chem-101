@@ -69,12 +69,12 @@ const TOPICS = [
  * Largest-remainder quotas. Ties break by the fixed TOPICS order, which
  * reproduces the published table (at 60: 17 / 14 / 4 / 12 / 13).
  */
-function quotas(counts, length) {
-  const total = TOPICS.reduce((sum, t) => sum + (counts[t] || 0), 0);
+function quotas(counts, length, topics = TOPICS) {
+  const total = topics.reduce((sum, t) => sum + (counts[t] || 0), 0);
   if (!Number.isInteger(length) || length < 20 || length > total) {
     throw new Error(`paper length must be an integer from 20 to ${total}`);
   }
-  const raw = TOPICS.map((topic, index) => {
+  const raw = topics.map((topic, index) => {
     const exact = ((counts[topic] || 0) / total) * length;
     const floor = Math.floor(exact);
     return { topic, index, floor, remainder: exact - floor };
@@ -98,20 +98,20 @@ function quotas(counts, length) {
  * Each topic pool is shuffled on its own stream; the merged selection is
  * shuffled on the `paper` stream so topics interleave.
  */
-function drawPaper(items, { seed, length, drawable }) {
+function drawPaper(items, { seed, length, drawable, topics = TOPICS }) {
   const allowed = drawable || new Set(items.map((i) => i.id));
-  const byTopic = new Map(TOPICS.map((t) => [t, []]));
+  const byTopic = new Map(topics.map((t) => [t, []]));
   for (const item of items) {
     if (!allowed.has(item.id)) continue;
     if (!byTopic.has(item.topic)) throw new Error(`unknown topic ${item.topic}`);
     byTopic.get(item.topic).push(item);
   }
-  const counts = Object.fromEntries(TOPICS.map((t) => [t, byTopic.get(t).length]));
-  const q = quotas(counts, length);
+  const counts = Object.fromEntries(topics.map((t) => [t, byTopic.get(t).length]));
+  const q = quotas(counts, length, topics);
   const streams = streamFactory(seed);
 
   let paper = [];
-  for (const topic of TOPICS) {
+  for (const topic of topics) {
     if (q[topic] > byTopic.get(topic).length) {
       throw new Error(`quota for ${topic} exceeds its drawable pool`);
     }
@@ -138,13 +138,13 @@ function optionOrder(item, seed) {
   return { order, displayAnswer };
 }
 
-function reference() {
+function reference(prefix = 'CH101') {
   // Ambiguous glyphs (I, O, 0, 1) are excluded so a reference can be read aloud.
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const bytes = crypto.randomBytes(5);
   let out = '';
   for (let i = 0; i < 5; i += 1) out += alphabet[bytes[i] % alphabet.length];
-  return `CH101-${out}`;
+  return `${prefix}-${out}`;
 }
 
 module.exports = {

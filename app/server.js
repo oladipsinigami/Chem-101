@@ -13,7 +13,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { loadBank, publicQuestion } = require('./lib/bank');
+const { loadAllBanks, publicQuestion } = require('./lib/bank');
+const { COURSE_LIST } = require('./lib/courses');
 const { optionOrder } = require('./lib/random');
 const { Store, HttpError, ARTIFACT_KINDS } = require('./lib/store');
 const { renderPdfBuffer } = require('./lib/pdf');
@@ -46,8 +47,9 @@ function clampInt(raw, fallback, min, max) {
   return value;
 }
 
-const bank = loadBank({ root: ROOT });
-const store = new Store({ root: DATA_ROOT, bank, config: CONFIG });
+const banks = loadAllBanks({ root: ROOT });
+const bank = banks.che101;
+const store = new Store({ root: DATA_ROOT, banks, config: CONFIG });
 let storageError = null;
 const storeReady = store.init().catch((error) => {
   storageError = error;
@@ -199,19 +201,23 @@ function setAttemptCookie(res, id) {
 }
 
 function clientAttempt(attempt) {
+  const courseBank = store.bankFor(attempt.courseId);
+  const course = store.courseFor(attempt.courseId);
   const letters = 'ABCDEF';
   const questions = attempt.paper.map((itemId, index) => {
-    const item = bank.byId.get(itemId);
+    const item = courseBank.byId.get(itemId);
     const order = optionOrder(item, attempt.seed).order;
     return publicQuestion(item, order, index + 1);
   });
   return {
     attemptId: attempt.id,
+    courseId: course.id,
     candidate: { id: attempt.candidate.id, name: attempt.candidate.name },
     exam: {
-      courseCode: CONFIG.courseCode,
-      courseTitle: CONFIG.courseTitle,
-      paperTitle: CONFIG.paperTitle,
+      courseId: course.id,
+      courseCode: course.code,
+      courseTitle: course.title,
+      paperTitle: course.paperTitle,
     },
     paperLength: attempt.paper.length,
     durationMinutes: attempt.durationMinutes,
@@ -427,6 +433,17 @@ async function handleRequest(req, res) {
         bankItems: bank.items.length,
         drawable: bank.drawable.size,
         needsReview: bank.displayManifest.typeset_required.length,
+        courses: Object.fromEntries(
+          Object.entries(banks).map(([courseId, courseBank]) => [
+            courseId,
+            {
+              code: store.courseFor(courseId).code,
+              bankVersion: courseBank.version,
+              bankItems: courseBank.items.length,
+              drawable: courseBank.drawable.size,
+            },
+          ]),
+        ),
         paperLength: CONFIG.paperLength,
         durationMinutes: CONFIG.durationMinutes,
         storage: store.remote ? 'redis' : 'file',
@@ -436,13 +453,30 @@ async function handleRequest(req, res) {
     }
 
     if (req.method === 'GET' && pathname === '/api/exam') {
+      const requestedCourse = url.searchParams.get('course');
+      const selected = store.courseFor(requestedCourse);
+      const courses = COURSE_LIST.filter((c) => banks[c.id]).map((c) => {
+        const course = store.courseFor(c.id);
+        const courseBank = store.bankFor(c.id);
+        return {
+          id: course.id,
+          code: course.code,
+          title: course.title,
+          paperTitle: course.paperTitle,
+          placeholder: course.placeholder,
+          bankItems: courseBank.items.length,
+        };
+      });
       return sendJson(res, 200, {
-        courseCode: CONFIG.courseCode,
-        courseTitle: CONFIG.courseTitle,
-        paperTitle: CONFIG.paperTitle,
+        courseId: selected.id,
+        courseCode: selected.code,
+        courseTitle: selected.title,
+        paperTitle: selected.paperTitle,
+        placeholder: selected.placeholder,
         institution: CONFIG.institution,
         paperLength: CONFIG.paperLength,
         durationMinutes: CONFIG.durationMinutes,
+        courses,
       });
     }
 

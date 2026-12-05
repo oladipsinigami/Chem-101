@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadBank } = require('../app/lib/bank');
+const { loadBank, loadAllBanks } = require('../app/lib/bank');
 const { Store } = require('../app/lib/store');
 const { renderPdfBuffer } = require('../app/lib/pdf');
 
@@ -276,4 +276,53 @@ test('remote backend persists attempts and snapshots across separate store insta
   const savedSnapshot = JSON.parse(shared.snapshots.get(snapshot.reference));
   assert.equal(savedSnapshot.result.answered, 1);
   assert.equal(instanceC.receipt(attempt.id).reference, snapshot.reference);
+});
+
+test('multi-course store isolates attempts per course and renders MTH 101 PDFs with fractions and math glyphs', async () => {
+  const banks = loadAllBanks({ root: ROOT });
+  assert.equal(banks.che101.items.length, 119);
+  assert.equal(banks.mth101.items.length, 275);
+
+  const store = await new Store({
+    root: tempRoot(),
+    banks,
+    config: {
+      paperLength: 40,
+      durationMinutes: 15,
+      courseCode: 'CHE 101',
+      courseTitle: 'Chemistry 101',
+      paperTitle: 'Mid-semester CBT',
+      institution: 'CCF NIFES',
+      office: 'Examinations Committee',
+      verifyBase: 'https://ccfnifes.example/verify',
+    },
+  }).init();
+
+  const che = (await store.createAttempt({ candidateId: 'MULTI-01', courseId: 'che101' })).attempt;
+  const mth = (await store.createAttempt({ candidateId: 'MULTI-01', courseId: 'mth101' })).attempt;
+  assert.notEqual(che.id, mth.id);
+  assert.equal(che.courseId, 'che101');
+  assert.equal(mth.courseId, 'mth101');
+  assert.equal(mth.paper.length, 40);
+
+  store.saveAnswer(mth.id, 1, 0);
+  const { snapshot: mthSnap } = await store.submit(mth.id);
+  assert.match(mthSnap.reference, /^MT101-[A-Z2-9]{5}$/);
+  assert.equal(mthSnap.exam.courseCode, 'MTH 101');
+  assert.equal(mthSnap.exam.courseTitle, 'Elementary Mathematics I');
+
+  // Inject one rich math item check with fractions and Unicode math symbols.
+  mthSnap.questions[0].stemHtml =
+    'Find <span class="frac"><span class="num">x<sup>2</sup> + θ</span><span class="den">√(α + β)</span></span> if A ∩ B ≠ ∅ and n ∈ ℕ (∑ ≤ ∞).';
+  mthSnap.questions[0].options[0].html = '<span class="frac"><span class="num">1</span><span class="den">2</span></span>';
+
+  const offPdf = await renderPdfBuffer('official', mthSnap, { root: ROOT });
+  assert.equal(offPdf.pages, 1);
+  assert.equal(offPdf.filename, `MTH101-mid-semester-official-record-${mthSnap.reference}.pdf`);
+  assert.equal(offPdf.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
+
+  const revPdf = await renderPdfBuffer('review', mthSnap, { root: ROOT });
+  assert.ok(revPdf.pages >= 2);
+  assert.equal(revPdf.filename, `MTH101-mid-semester-review-${mthSnap.reference}.pdf`);
+  assert.equal(revPdf.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
 });

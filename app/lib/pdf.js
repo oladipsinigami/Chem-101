@@ -48,16 +48,18 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const DOC_META = {
   official: {
-    title: 'CHE 101 Mid-semester Examination — Official Record',
+    title: '{courseCode} Mid-semester Examination — Official Record',
     subject: 'Official examination result, reference {reference}',
-    keywords: 'examination, result, CHE 101',
+    keywords: 'examination, result, {courseCode}',
   },
   review: {
-    title: 'CHE 101 Mid-semester Examination — Detailed Review',
+    title: '{courseCode} Mid-semester Examination — Detailed Review',
     subject: 'Detailed answer review, reference {reference}',
-    keywords: 'examination, review, CHE 101',
+    keywords: 'examination, review, {courseCode}',
   },
 };
+
+const MATH_CHAR_RE = /([Δ→⇌∑√∞βγδθφℕ∅∈∉∩∪≠≡≤⊂αμξ])/;
 
 let cachedSeal = null;
 function loadSealBuffer(root) {
@@ -79,6 +81,7 @@ function registerFonts(doc, fontsDir) {
     serifSemi: 'crimson-pro-600.ttf',
     mono: 'plex-mono-400.ttf',
     monoMed: 'plex-mono-500.ttf',
+    math: 'math-symbols.ttf',
   };
   const loaded = {};
   for (const [name, filename] of Object.entries(map)) {
@@ -86,10 +89,13 @@ function registerFonts(doc, fontsDir) {
     if (fs.existsSync(file)) {
       doc.registerFont(name, file);
       loaded[name] = name;
+    } else if (name === 'math') {
+      loaded[name] = null;
     } else {
       loaded[name] = name.includes('mono') ? 'Courier' : name.includes('Bold') ? 'Helvetica-Bold' : 'Helvetica';
     }
   }
+  if (!loaded.math) loaded.math = loaded.sans;
   loaded.stem = loaded.sans;
   return loaded;
 }
@@ -175,22 +181,24 @@ function parseTableRows(tableInner) {
 }
 
 /**
- * Tokenizes inline HTML with <sub>/<sup> into word-wrapped runs and special
- * chemistry vector glyphs (Δ, →, ⇌) missing from latin-subset webfonts.
+ * Tokenizes inline HTML with <sub>/<sup> and <span class="frac"> into wrapped
+ * runs and math/chemistry symbols.
  */
 function tokenizeInline(htmlText) {
   const tokens = [];
-  const tagRe = /<(sub|sup)>([\s\S]*?)<\/\1>/gi;
+  const tagRe = /(<span\s+class="frac"[^>]*>\s*<span\s+class="num"[^>]*>([\s\S]*?)<\/span>\s*<span\s+class="den"[^>]*>([\s\S]*?)<\/span>\s*<\/span>)|(<(sub|sup)>([\s\S]*?)<\/\5>)/gi;
   let last = 0;
   let match;
 
   const pushPlain = (str, script) => {
     const clean = decodeEntities(str.replace(/<[^>]+>/g, ''));
     // Split keeping spaces and special glyphs separate so wrapping preserves spacing.
-    const parts = clean.split(/(\s+|[Δ→⇌])/g).filter(Boolean);
+    const parts = clean.split(/(\s+|[Δ→⇌∑√∞βγδθφℕ∅∈∉∩∪≠≡≤⊂αμξ])/g).filter(Boolean);
     for (const part of parts) {
-      if (part === 'Δ' || part === '→' || part === '⇌') {
+      if (part === '→' || part === '⇌') {
         tokens.push({ glyph: part, script });
+      } else if (MATH_CHAR_RE.test(part)) {
+        tokens.push({ text: part, math: true, script });
       } else if (/^\s+$/.test(part)) {
         tokens.push({ space: true, text: ' ', script });
       } else {
@@ -201,31 +209,57 @@ function tokenizeInline(htmlText) {
 
   while ((match = tagRe.exec(htmlText)) !== null) {
     if (match.index > last) pushPlain(htmlText.slice(last, match.index), null);
-    pushPlain(match[2], match[1].toLowerCase());
+    if (match[1]) {
+      tokens.push({
+        frac: true,
+        num: tokenizeInline(match[2]),
+        den: tokenizeInline(match[3]),
+      });
+    } else {
+      pushPlain(match[6], match[5].toLowerCase());
+    }
     last = tagRe.lastIndex;
   }
   if (last < htmlText.length) pushPlain(htmlText.slice(last), null);
   return tokens;
 }
 
-function measureTokenWidth(doc, tok, fontName, baseSize) {
+function measureTokenListWidth(doc, tokens, fontName, baseSize, mathFont) {
+  let total = 0;
+  for (const tok of tokens) {
+    total += measureTokenWidth(doc, tok, fontName, baseSize, mathFont);
+  }
+  return total;
+}
+
+function measureTokenWidth(doc, tok, fontName, baseSize, mathFont) {
+  if (tok.frac) {
+    const subSize = baseSize * 0.72;
+    const numW = measureTokenListWidth(doc, tok.num, fontName, subSize, mathFont);
+    const denW = measureTokenListWidth(doc, tok.den, fontName, subSize, mathFont);
+    return Math.max(numW, denW) + 5;
+  }
   if (tok.glyph) {
     const factor = tok.glyph === '⇌' ? 1.15 : tok.glyph === '→' ? 1.05 : 0.72;
     return baseSize * factor;
   }
+  if (tok.math && (!mathFont || mathFont === fontName) && tok.text === 'Δ') {
+    return baseSize * 0.72;
+  }
   const sz = tok.script ? baseSize * 0.7 : baseSize;
-  doc.font(fontName).fontSize(sz);
+  const targetFont = tok.math && mathFont ? mathFont : fontName;
+  doc.font(targetFont).fontSize(sz);
   return doc.widthOfString(tok.text);
 }
 
-function layoutRichLines(doc, htmlText, maxWidth, fontName, baseSize) {
+function layoutRichLines(doc, htmlText, maxWidth, fontName, baseSize, mathFont) {
   const tokens = tokenizeInline(htmlText);
   const lines = [];
   let line = [];
   let lineW = 0;
 
   for (const tok of tokens) {
-    const w = measureTokenWidth(doc, tok, fontName, baseSize);
+    const w = measureTokenWidth(doc, tok, fontName, baseSize, mathFont);
     if (tok.space && line.length === 0) continue;
     if (!tok.space && line.length > 0 && lineW + w > maxWidth) {
       while (line.length && line[line.length - 1].space) {
@@ -280,27 +314,55 @@ function drawVectorGlyph(doc, glyph, x, y, size, color) {
   doc.restore();
 }
 
-function drawRichHtml(doc, htmlText, x, y, maxWidth, { font, size = 10, color = COLORS.ink, lineGap = 3.5, dryRun = false }) {
-  const lines = layoutRichLines(doc, htmlText, maxWidth, font, size);
-  const lineH = size + lineGap;
-  if (!dryRun) {
-    lines.forEach((line, idx) => {
-      let cx = x;
-      const ly = y + idx * lineH;
-      for (const tok of line) {
-        if (tok.glyph) {
-          drawVectorGlyph(doc, tok.glyph, cx, ly, size, color);
-          cx += tok.w;
-          continue;
-        }
-        const sz = tok.script ? size * 0.7 : size;
-        const dy = tok.script === 'sub' ? size * 0.34 : tok.script === 'sup' ? -size * 0.16 : 0;
-        doc.font(font).fontSize(sz).fillColor(color).text(tok.text, cx, ly + dy, { lineBreak: false });
-        cx += tok.w;
-      }
-    });
+function drawSingleToken(doc, tok, x, y, size, color, font, mathFont) {
+  const width = tok.w ?? measureTokenWidth(doc, tok, font, size, mathFont);
+  if (tok.frac) {
+    const subSize = size * 0.72;
+    const numW = measureTokenListWidth(doc, tok.num, font, subSize, mathFont);
+    const denW = measureTokenListWidth(doc, tok.den, font, subSize, mathFont);
+    const barY = y + size * 0.56;
+    doc.save();
+    doc.moveTo(x + 1.5, barY).lineTo(x + width - 1.5, barY).lineWidth(0.55).strokeColor(color).stroke();
+    doc.restore();
+    let nx = x + (width - numW) / 2;
+    const ny = barY - subSize - 1.4;
+    for (const nt of tok.num) nx += drawSingleToken(doc, nt, nx, ny, subSize, color, font, mathFont);
+    let dx = x + (width - denW) / 2;
+    const dy = barY + 0.8;
+    for (const dt of tok.den) dx += drawSingleToken(doc, dt, dx, dy, subSize, color, font, mathFont);
+    return width;
   }
-  return lines.length * lineH;
+  if (tok.glyph) {
+    drawVectorGlyph(doc, tok.glyph, x, y, size, color);
+    return width;
+  }
+  if (tok.math && (!mathFont || mathFont === font) && tok.text === 'Δ') {
+    drawVectorGlyph(doc, 'Δ', x, y, size, color);
+    return width;
+  }
+  const sz = tok.script ? size * 0.7 : size;
+  const dy = tok.script === 'sub' ? size * 0.34 : tok.script === 'sup' ? -size * 0.16 : 0;
+  const targetFont = tok.math && mathFont ? mathFont : font;
+  doc.font(targetFont).fontSize(sz).fillColor(color).text(tok.text, x, y + dy, { lineBreak: false });
+  return width;
+}
+
+function drawRichHtml(doc, htmlText, x, y, maxWidth, { font, mathFont, size = 10, color = COLORS.ink, lineGap = 3.5, dryRun = false }) {
+  const lines = layoutRichLines(doc, htmlText, maxWidth, font, size, mathFont);
+  let cy = y;
+  for (const line of lines) {
+    const hasFrac = line.some((tok) => tok.frac);
+    const rowH = hasFrac ? size + lineGap + 7 : size + lineGap;
+    if (!dryRun) {
+      let cx = x;
+      const ly = hasFrac ? cy + 3 : cy;
+      for (const tok of line) {
+        cx += drawSingleToken(doc, tok, cx, ly, size, color, font, mathFont);
+      }
+    }
+    cy += rowH;
+  }
+  return cy - y;
 }
 
 function drawStemBlocks(doc, stemHtml, x, y, maxWidth, fonts, { size = 10.5, dryRun = false } = {}) {
@@ -310,6 +372,7 @@ function drawStemBlocks(doc, stemHtml, x, y, maxWidth, fonts, { size = 10.5, dry
     if (block.type === 'line') {
       cy += drawRichHtml(doc, block.html, x, cy, maxWidth, {
         font: fonts.stem,
+        mathFont: fonts.math,
         size,
         color: COLORS.ink,
         lineGap: 3.5,
@@ -334,6 +397,7 @@ function drawStemBlocks(doc, stemHtml, x, y, maxWidth, fonts, { size = 10.5, dry
           row.cells.forEach((cellHtml, cIdx) => {
             drawRichHtml(doc, cellHtml, x + cIdx * colW + 4, ry + 3, colW - 8, {
               font: row.header ? fonts.sansBold : fonts.sans,
+              mathFont: fonts.math,
               size: 8.5,
               color: COLORS.ink,
               lineGap: 1,
@@ -631,6 +695,7 @@ function drawQuestionBlock(doc, fonts, question, y, dryRun) {
 
     const optH = drawRichHtml(doc, opt.html, MARGIN_X + letterWidth + 2 * MM, cy, optTextWidth, {
       font: fonts.sans,
+      mathFont: fonts.math,
       size: 9.5,
       color: COLORS.ink,
       lineGap: 2.8,
@@ -649,6 +714,7 @@ function drawQuestionBlock(doc, fonts, question, y, dryRun) {
       doc.font(fonts.mono).fontSize(9.5).fillColor(COLORS.muted).text(String(opt.letter || ''), MARGIN_X + 2.2 * MM, cy, { lineBreak: false });
       drawRichHtml(doc, opt.html, MARGIN_X + letterWidth + 2.2 * MM, cy, optTextWidth, {
         font: fonts.sans,
+        mathFont: fonts.math,
         size: 9.5,
         color: COLORS.ink,
         lineGap: 2.8,
@@ -732,6 +798,8 @@ async function renderPdfBuffer(kind, snapshot, options = {}) {
   const root = options.root || path.resolve(__dirname, '..', '..');
   const fontsDir = options.fontsDir || path.join(root, 'assets', 'fonts');
   const reference = snapshot.reference;
+  const courseCode = snapshot.exam?.courseCode || 'CHE 101';
+  const courseSlug = courseCode.replace(/[^A-Za-z0-9]+/g, '').toUpperCase() || 'CHE101';
   const meta = DOC_META[kind];
 
   const PDFDocument = await getPDFDocument();
@@ -740,10 +808,10 @@ async function renderPdfBuffer(kind, snapshot, options = {}) {
     margin: 0,
     bufferPages: true,
     info: {
-      Title: meta.title,
+      Title: meta.title.replace('{courseCode}', courseCode),
       Author: 'CCF NIFES',
       Subject: meta.subject.replace('{reference}', reference),
-      Keywords: meta.keywords,
+      Keywords: meta.keywords.replace('{courseCode}', courseCode),
       Creator: 'CCF NIFES Examination System',
     },
   });
@@ -773,7 +841,7 @@ async function renderPdfBuffer(kind, snapshot, options = {}) {
     buffer,
     pages,
     bytes: buffer.length,
-    filename: `CHE101-mid-semester-${suffix}-${reference}.pdf`,
+    filename: `${courseSlug}-mid-semester-${suffix}-${reference}.pdf`,
   };
 }
 
