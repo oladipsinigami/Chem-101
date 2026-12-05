@@ -460,22 +460,30 @@ async function handleRequest(req, res) {
         const courseBank = store.bankFor(c.id);
         return {
           id: course.id,
+          group: course.group,
           code: course.code,
           title: course.title,
           paperTitle: course.paperTitle,
+          mode: course.mode,
+          modeLabel: course.modeLabel,
+          modeHint: course.modeHint,
+          durationMinutes: course.durationMinutes,
+          paperLength: course.paperLength,
           placeholder: course.placeholder,
           bankItems: courseBank.items.length,
         };
       });
       return sendJson(res, 200, {
         courseId: selected.id,
+        group: selected.group,
         courseCode: selected.code,
         courseTitle: selected.title,
         paperTitle: selected.paperTitle,
+        mode: selected.mode,
         placeholder: selected.placeholder,
         institution: CONFIG.institution,
-        paperLength: CONFIG.paperLength,
-        durationMinutes: CONFIG.durationMinutes,
+        paperLength: selected.paperLength,
+        durationMinutes: selected.durationMinutes,
         courses,
       });
     }

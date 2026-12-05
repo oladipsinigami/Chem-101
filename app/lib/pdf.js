@@ -48,16 +48,23 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const DOC_META = {
   official: {
-    title: '{courseCode} Mid-semester Examination — Official Record',
+    title: '{courseCode} {paperTitle} — Official Record',
     subject: 'Official examination result, reference {reference}',
     keywords: 'examination, result, {courseCode}',
   },
   review: {
-    title: '{courseCode} Mid-semester Examination — Detailed Review',
+    title: '{courseCode} {paperTitle} — Detailed Review',
     subject: 'Detailed answer review, reference {reference}',
     keywords: 'examination, review, {courseCode}',
   },
 };
+
+function paperSlugFor(paperTitle) {
+  const lower = String(paperTitle || '').toLowerCase();
+  if (lower.includes('mock test')) return 'mock-test';
+  if (lower.includes('mock exam')) return 'mock-exam';
+  return 'mid-semester';
+}
 
 const MATH_CHAR_RE = /([Δ→⇌∑√∞βγδθφℕ∅∈∉∩∪≠≡≤⊂αμξ])/;
 
@@ -799,7 +806,9 @@ async function renderPdfBuffer(kind, snapshot, options = {}) {
   const fontsDir = options.fontsDir || path.join(root, 'assets', 'fonts');
   const reference = snapshot.reference;
   const courseCode = snapshot.exam?.courseCode || 'CHE 101';
+  const paperTitle = snapshot.exam?.paperTitle || 'Mid-semester CBT';
   const courseSlug = courseCode.replace(/[^A-Za-z0-9]+/g, '').toUpperCase() || 'CHE101';
+  const paperSlug = paperSlugFor(paperTitle);
   const meta = DOC_META[kind];
 
   const PDFDocument = await getPDFDocument();
@@ -808,7 +817,7 @@ async function renderPdfBuffer(kind, snapshot, options = {}) {
     margin: 0,
     bufferPages: true,
     info: {
-      Title: meta.title.replace('{courseCode}', courseCode),
+      Title: meta.title.replace('{courseCode}', courseCode).replace('{paperTitle}', paperTitle),
       Author: 'CCF NIFES',
       Subject: meta.subject.replace('{reference}', reference),
       Keywords: meta.keywords.replace('{courseCode}', courseCode),
@@ -841,7 +850,7 @@ async function renderPdfBuffer(kind, snapshot, options = {}) {
     buffer,
     pages,
     bytes: buffer.length,
-    filename: `${courseSlug}-mid-semester-${suffix}-${reference}.pdf`,
+    filename: `${courseSlug}-${paperSlug}-${suffix}-${reference}.pdf`,
   };
 }
 

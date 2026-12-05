@@ -278,10 +278,12 @@ test('remote backend persists attempts and snapshots across separate store insta
   assert.equal(instanceC.receipt(attempt.id).reference, snapshot.reference);
 });
 
-test('multi-course store isolates attempts per course and renders MTH 101 PDFs with fractions and math glyphs', async () => {
+test('multi-course store isolates attempts per course and mode and renders MTH 101 PDFs', async () => {
   const banks = loadAllBanks({ root: ROOT });
   assert.equal(banks.che101.items.length, 119);
   assert.equal(banks.mth101.items.length, 275);
+  assert.equal(banks['mth101-test'].items.length, 126);
+  assert.equal(banks['mth101-exam'].items.length, 149);
 
   const store = await new Store({
     root: tempRoot(),
@@ -299,30 +301,50 @@ test('multi-course store isolates attempts per course and renders MTH 101 PDFs w
   }).init();
 
   const che = (await store.createAttempt({ candidateId: 'MULTI-01', courseId: 'che101' })).attempt;
-  const mth = (await store.createAttempt({ candidateId: 'MULTI-01', courseId: 'mth101' })).attempt;
-  assert.notEqual(che.id, mth.id);
-  assert.equal(che.courseId, 'che101');
-  assert.equal(mth.courseId, 'mth101');
-  assert.equal(mth.paper.length, 40);
+  const mthTest = (await store.createAttempt({ candidateId: 'MULTI-01', courseId: 'mth101-test' })).attempt;
+  const mthExam = (await store.createAttempt({ candidateId: 'MULTI-01', courseId: 'mth101-exam' })).attempt;
+  assert.equal(new Set([che.id, mthTest.id, mthExam.id]).size, 3);
+  assert.equal(che.durationMinutes, 15);
+  assert.equal(mthTest.durationMinutes, 20);
+  assert.equal(mthExam.durationMinutes, 20);
+  assert.equal(mthTest.paper.length, 40);
+  assert.equal(mthExam.paper.length, 40);
 
-  store.saveAnswer(mth.id, 1, 0);
-  const { snapshot: mthSnap } = await store.submit(mth.id);
-  assert.match(mthSnap.reference, /^MT101-[A-Z2-9]{5}$/);
-  assert.equal(mthSnap.exam.courseCode, 'MTH 101');
-  assert.equal(mthSnap.exam.courseTitle, 'Elementary Mathematics I');
+  for (const id of mthTest.paper) {
+    assert.ok(['set-theory-induction', 'quadratics-polynomials', 'partial-fractions'].includes(banks['mth101-test'].byId.get(id).topic));
+  }
+  for (const id of mthExam.paper) {
+    assert.ok(['trigonometry', 'sequences-series', 'binomial-theorem'].includes(banks['mth101-exam'].byId.get(id).topic));
+  }
+
+  store.saveAnswer(mthTest.id, 1, 0);
+  const { snapshot: testSnap } = await store.submit(mthTest.id);
+  assert.match(testSnap.reference, /^MT101T-[A-Z2-9]{5}$/);
+  assert.equal(testSnap.exam.courseCode, 'MTH 101');
+  assert.equal(testSnap.exam.paperTitle, 'Mock Test');
+  assert.equal(testSnap.exam.durationMinutes, 20);
+
+  store.saveAnswer(mthExam.id, 1, 0);
+  const { snapshot: examSnap } = await store.submit(mthExam.id);
+  assert.match(examSnap.reference, /^MT101E-[A-Z2-9]{5}$/);
+  assert.equal(examSnap.exam.paperTitle, 'Mock Exam');
 
   // Inject one rich math item check with fractions and Unicode math symbols.
-  mthSnap.questions[0].stemHtml =
+  testSnap.questions[0].stemHtml =
     'Find <span class="frac"><span class="num">x<sup>2</sup> + θ</span><span class="den">√(α + β)</span></span> if A ∩ B ≠ ∅ and n ∈ ℕ (∑ ≤ ∞).';
-  mthSnap.questions[0].options[0].html = '<span class="frac"><span class="num">1</span><span class="den">2</span></span>';
+  testSnap.questions[0].options[0].html = '<span class="frac"><span class="num">1</span><span class="den">2</span></span>';
 
-  const offPdf = await renderPdfBuffer('official', mthSnap, { root: ROOT });
+  const offPdf = await renderPdfBuffer('official', testSnap, { root: ROOT });
   assert.equal(offPdf.pages, 1);
-  assert.equal(offPdf.filename, `MTH101-mid-semester-official-record-${mthSnap.reference}.pdf`);
+  assert.equal(offPdf.filename, `MTH101-mock-test-official-record-${testSnap.reference}.pdf`);
   assert.equal(offPdf.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
 
-  const revPdf = await renderPdfBuffer('review', mthSnap, { root: ROOT });
+  const revPdf = await renderPdfBuffer('review', testSnap, { root: ROOT });
   assert.ok(revPdf.pages >= 2);
-  assert.equal(revPdf.filename, `MTH101-mid-semester-review-${mthSnap.reference}.pdf`);
+  assert.equal(revPdf.filename, `MTH101-mock-test-review-${testSnap.reference}.pdf`);
   assert.equal(revPdf.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
+
+  const examOffPdf = await renderPdfBuffer('official', examSnap, { root: ROOT });
+  assert.equal(examOffPdf.filename, `MTH101-mock-exam-official-record-${examSnap.reference}.pdf`);
+  assert.equal(examOffPdf.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
 });

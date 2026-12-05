@@ -51,13 +51,28 @@
         <div class="field">
           <span class="label" id="course-picker-label">Course</span>
           <div class="course-picker" id="course-picker" role="radiogroup" aria-labelledby="course-picker-label">
-            <button class="course-opt" type="button" role="radio" aria-checked="true" data-course="che101">
+            <button class="course-opt" type="button" role="radio" aria-checked="true" data-course-group="che101">
               <span class="course-opt-code">CHE 101</span>
               <span class="course-opt-title">Chemistry 101</span>
             </button>
-            <button class="course-opt" type="button" role="radio" aria-checked="false" data-course="mth101">
+            <button class="course-opt" type="button" role="radio" aria-checked="false" data-course-group="mth101">
               <span class="course-opt-code">MTH 101</span>
               <span class="course-opt-title">Elementary Mathematics I</span>
+            </button>
+          </div>
+        </div>
+        <div class="field" id="mode-field" hidden>
+          <span class="label" id="mode-picker-label">Mode</span>
+          <div class="mode-picker" id="mode-picker" role="radiogroup" aria-labelledby="mode-picker-label">
+            <button class="course-opt" type="button" role="radio" aria-checked="true" data-course="mth101-test">
+              <span class="course-opt-code">Mock Test</span>
+              <span class="course-opt-title">Practice Test</span>
+              <span class="course-opt-hint">Set theory, quadratics &amp; partial fractions</span>
+            </button>
+            <button class="course-opt" type="button" role="radio" aria-checked="false" data-course="mth101-exam">
+              <span class="course-opt-code">Mock Exam</span>
+              <span class="course-opt-title">Full Exam Bank</span>
+              <span class="course-opt-hint">Trigonometry, sequences &amp; binomial theorem</span>
             </button>
           </div>
         </div>

@@ -233,44 +233,51 @@ test('node PDF engine serves ready PDFs directly from stored snapshots', async (
       assert.equal(buf.subarray(0, 5).toString('ascii'), '%PDF-');
     }
 
-    // Verify course selection endpoint and end-to-end MTH 101 submission + PDF download
-    const examRes = await fetch(`${urlBase}/api/exam?course=mth101`);
+    // Verify course selection endpoint and end-to-end MTH 101 Mock Test & Mock Exam submissions + PDF downloads
+    const examRes = await fetch(`${urlBase}/api/exam?course=mth101-exam`);
     assert.equal(examRes.status, 200);
     const examInfo = await examRes.json();
-    assert.equal(examInfo.courseId, 'mth101');
+    assert.equal(examInfo.courseId, 'mth101-exam');
     assert.equal(examInfo.courseCode, 'MTH 101');
-    assert.ok(Array.isArray(examInfo.courses) && examInfo.courses.length >= 2);
+    assert.equal(examInfo.durationMinutes, 20);
+    assert.equal(examInfo.courses.length, 3);
 
-    const mthEntry = await fetch(urlBase + '/api/entry', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ candidateId: 'MTH-NODE-1', courseId: 'mth101' }),
-    });
-    assert.equal(mthEntry.status, 200);
-    const mthCookie = cookieFrom({ headers: mthEntry.headers });
-    const mthStart = await mthEntry.json();
-    assert.equal(mthStart.attempt.exam.courseCode, 'MTH 101');
-    assert.equal(mthStart.attempt.questions.length, 40);
+    for (const mode of [
+      { id: 'mth101-test', refRe: /^MT101T-[A-Z2-9]{5}$/, dispRe: /MTH101-mock-test-/ },
+      { id: 'mth101-exam', refRe: /^MT101E-[A-Z2-9]{5}$/, dispRe: /MTH101-mock-exam-/ },
+    ]) {
+      const mthEntry = await fetch(urlBase + '/api/entry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ candidateId: 'MTH-NODE-1', courseId: mode.id }),
+      });
+      assert.equal(mthEntry.status, 200);
+      const mthCookie = cookieFrom({ headers: mthEntry.headers });
+      const mthStart = await mthEntry.json();
+      assert.equal(mthStart.attempt.exam.courseCode, 'MTH 101');
+      assert.equal(mthStart.attempt.durationMinutes, 20);
+      assert.equal(mthStart.attempt.questions.length, 40);
 
-    await fetch(urlBase + '/api/answer', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: mthCookie },
-      body: JSON.stringify({ n: 1, index: 0 }),
-    });
-    const mthSubRes = await fetch(urlBase + '/api/submit', { method: 'POST', headers: { Cookie: mthCookie } });
-    assert.equal(mthSubRes.status, 200);
-    const mthSub = await mthSubRes.json();
-    assert.match(mthSub.receipt.reference, /^MT101-[A-Z2-9]{5}$/);
-    assert.equal(mthSub.receipt.exam.courseCode, 'MTH 101');
-    assert.equal(mthSub.receipt.artifacts.official.state, 'ready');
-    assert.ok(!/"(score|percentage|grade|outcome|correct|pass|fail)"/i.test(JSON.stringify(mthSub.receipt)));
+      await fetch(urlBase + '/api/answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: mthCookie },
+        body: JSON.stringify({ n: 1, index: 0 }),
+      });
+      const mthSubRes = await fetch(urlBase + '/api/submit', { method: 'POST', headers: { Cookie: mthCookie } });
+      assert.equal(mthSubRes.status, 200);
+      const mthSub = await mthSubRes.json();
+      assert.match(mthSub.receipt.reference, mode.refRe);
+      assert.equal(mthSub.receipt.exam.courseCode, 'MTH 101');
+      assert.equal(mthSub.receipt.artifacts.official.state, 'ready');
+      assert.ok(!/"(score|percentage|grade|outcome|correct|pass|fail)"/i.test(JSON.stringify(mthSub.receipt)));
 
-    for (const kind of ['official', 'review']) {
-      const pdfRes = await fetch(`${urlBase}/api/artifacts/${kind}`, { headers: { Cookie: mthCookie } });
-      assert.equal(pdfRes.status, 200);
-      assert.match(pdfRes.headers.get('content-disposition') || '', /MTH101-mid-semester-/);
-      const buf = Buffer.from(await pdfRes.arrayBuffer());
-      assert.equal(buf.subarray(0, 5).toString('ascii'), '%PDF-');
+      for (const kind of ['official', 'review']) {
+        const pdfRes = await fetch(`${urlBase}/api/artifacts/${kind}`, { headers: { Cookie: mthCookie } });
+        assert.equal(pdfRes.status, 200);
+        assert.match(pdfRes.headers.get('content-disposition') || '', mode.dispRe);
+        const buf = Buffer.from(await pdfRes.arrayBuffer());
+        assert.equal(buf.subarray(0, 5).toString('ascii'), '%PDF-');
+      }
     }
   } finally {
     child.kill();

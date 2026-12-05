@@ -203,10 +203,27 @@ function loadMthBank(options = {}) {
   };
 }
 
-function loadAllBanks(options = {}) {
+function sliceBank(baseBank, predicate, versionSuffix) {
+  const items = baseBank.items.filter(predicate);
   return {
-    che101: loadBank(options),
-    mth101: loadMthBank(options),
+    ...baseBank,
+    items,
+    byId: new Map(items.map((i) => [i.id, i])),
+    drawable: new Set(items.map((i) => i.id)),
+    manifest: { ...baseBank.manifest, items: items.length },
+    displayManifest: { ...baseBank.displayManifest, items: items.length, typeset_required: [] },
+    version: versionSuffix ? `${baseBank.version}-${versionSuffix}` : baseBank.version,
+  };
+}
+
+function loadAllBanks(options = {}) {
+  const che101 = loadBank(options);
+  const mthAll = loadMthBank(options);
+  return {
+    che101,
+    mth101: mthAll,
+    'mth101-test': sliceBank(mthAll, (i) => i.source === COURSES['mth101-test'].sourcePdf, 'test'),
+    'mth101-exam': sliceBank(mthAll, (i) => i.source === COURSES['mth101-exam'].sourcePdf, 'exam'),
   };
 }
 

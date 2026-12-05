@@ -11,16 +11,41 @@ const LETTERS = 'ABCDEF';
 const DEFAULT_COURSES = {
   che101: {
     id: 'che101',
+    group: 'che101',
     code: 'CHE 101',
     title: 'Chemistry 101',
     paperTitle: 'Mid-semester CBT',
+    mode: null,
+    modeLabel: null,
+    modeHint: null,
+    durationMinutes: 15,
+    paperLength: 40,
     placeholder: 'NIF/CHE/00000',
   },
-  mth101: {
-    id: 'mth101',
+  'mth101-test': {
+    id: 'mth101-test',
+    group: 'mth101',
     code: 'MTH 101',
     title: 'Elementary Mathematics I',
-    paperTitle: 'Mid-semester CBT',
+    paperTitle: 'Mock Test',
+    mode: 'test',
+    modeLabel: 'Mock Test',
+    modeHint: 'Set theory, quadratics & partial fractions',
+    durationMinutes: 20,
+    paperLength: 40,
+    placeholder: 'NIF/MTH/00000',
+  },
+  'mth101-exam': {
+    id: 'mth101-exam',
+    group: 'mth101',
+    code: 'MTH 101',
+    title: 'Elementary Mathematics I',
+    paperTitle: 'Mock Exam',
+    mode: 'exam',
+    modeLabel: 'Mock Exam',
+    modeHint: 'Trigonometry, sequences & binomial theorem',
+    durationMinutes: 20,
+    paperLength: 40,
     placeholder: 'NIF/MTH/00000',
   },
 };
@@ -30,6 +55,8 @@ const $ = (id) => document.getElementById(id);
 const state = {
   view: 'entry',
   courses: [],
+  courseGroup: 'che101',
+  mthMode: 'mth101-test',
   courseId: 'che101',
   attempt: null,
   questions: [],
@@ -199,48 +226,77 @@ function courseInfo(courseId) {
   return DEFAULT_COURSES[courseId] || DEFAULT_COURSES.che101;
 }
 
-function renderCoursePicker(courses) {
-  const picker = $('course-picker');
-  if (!picker || !Array.isArray(courses) || !courses.length) return;
+function renderModePicker(courses) {
+  const picker = $('mode-picker');
+  if (!picker || !Array.isArray(courses)) return;
+  const modes = courses.filter((c) => c.group === 'mth101' && c.mode);
+  if (!modes.length) return;
   picker.innerHTML = '';
-  for (const course of courses) {
+  for (const modeCourse of modes) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'course-opt';
     btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-checked', String(course.id === state.courseId));
-    btn.dataset.course = course.id;
+    btn.setAttribute('aria-checked', String(modeCourse.id === state.mthMode));
+    btn.dataset.course = modeCourse.id;
 
     const code = document.createElement('span');
     code.className = 'course-opt-code';
-    code.textContent = course.code;
+    code.textContent = modeCourse.modeLabel || modeCourse.paperTitle;
 
     const title = document.createElement('span');
     title.className = 'course-opt-title';
-    title.textContent = course.title;
+    title.textContent = modeCourse.mode === 'test' ? 'Practice Test' : 'Full Exam Bank';
 
     btn.appendChild(code);
     btn.appendChild(title);
+    if (modeCourse.modeHint) {
+      const hint = document.createElement('span');
+      hint.className = 'course-opt-hint';
+      hint.textContent = modeCourse.modeHint;
+      btn.appendChild(hint);
+    }
     picker.appendChild(btn);
   }
+}
+
+function selectCourseGroup(group) {
+  const targetGroup = group === 'mth101' ? 'mth101' : 'che101';
+  state.courseGroup = targetGroup;
+  const picker = $('course-picker');
+  if (picker) {
+    for (const btn of picker.querySelectorAll('[data-course-group]')) {
+      btn.setAttribute('aria-checked', String(btn.dataset.courseGroup === targetGroup));
+    }
+  }
+  const modeField = $('mode-field');
+  if (modeField) modeField.hidden = targetGroup !== 'mth101';
+  selectCourse(targetGroup === 'mth101' ? state.mthMode : 'che101');
 }
 
 function selectCourse(courseId) {
   const course = courseInfo(courseId);
   state.courseId = course.id;
-  const picker = $('course-picker');
-  if (picker) {
-    for (const btn of picker.querySelectorAll('[data-course]')) {
-      const active = btn.dataset.course === course.id;
-      btn.setAttribute('aria-checked', String(active));
+  if (course.group === 'mth101' && course.mode) {
+    state.mthMode = course.id;
+  }
+  const modePicker = $('mode-picker');
+  if (modePicker) {
+    for (const btn of modePicker.querySelectorAll('[data-course]')) {
+      btn.setAttribute('aria-checked', String(btn.dataset.course === course.id));
     }
   }
-  $('entry-eyebrow').textContent = `${course.code} · Computer-based examination`;
+  const eyebrowSuffix = course.modeLabel || 'Computer-based examination';
+  $('entry-eyebrow').textContent = `${course.code} · ${eyebrowSuffix}`;
   $('entry-title').textContent = course.title;
+  $('fact-questions').textContent = `${course.paperLength || 40} questions`;
+  $('fact-duration').textContent = `${course.durationMinutes || 15} minutes`;
   $('candidate-id').placeholder = course.placeholder || 'NIF/CHE/00000';
   $('bar-course').textContent = course.code;
-  $('bar-title').textContent = course.title;
-  document.title = `${course.code} — Computer-based examination`;
+  $('bar-title').textContent = course.modeLabel ? `${course.title} · ${course.modeLabel}` : course.title;
+  document.title = course.modeLabel
+    ? `${course.code} ${course.modeLabel} — Computer-based examination`
+    : `${course.code} — Computer-based examination`;
 }
 
 /* The entry sheet states the configured paper length and duration. */
@@ -248,13 +304,13 @@ async function applyExamFacts() {
   try {
     const exam = await api('/api/exam');
     if (!exam || !exam.paperLength) return;
-    $('fact-questions').textContent = `${exam.paperLength} questions`;
-    $('fact-duration').textContent = `${exam.durationMinutes} minutes`;
     if (Array.isArray(exam.courses) && exam.courses.length) {
       state.courses = exam.courses;
-      renderCoursePicker(exam.courses);
+      renderModePicker(exam.courses);
     }
-    selectCourse(exam.courseId || state.courseId);
+    const active = courseInfo(exam.courseId || state.courseId);
+    if (active.group === 'mth101' && active.mode) state.mthMode = active.id;
+    selectCourseGroup(active.group || 'che101');
   } catch {
     /* the static figures in the markup are the documented default */
   }
@@ -266,6 +322,14 @@ function wireEntry() {
   const picker = $('course-picker');
   if (picker) {
     picker.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-course-group]');
+      if (!btn) return;
+      selectCourseGroup(btn.dataset.courseGroup);
+    });
+  }
+  const modePicker = $('mode-picker');
+  if (modePicker) {
+    modePicker.addEventListener('click', (event) => {
       const btn = event.target.closest('[data-course]');
       if (!btn) return;
       selectCourse(btn.dataset.course);
@@ -328,9 +392,13 @@ function startExam(attempt) {
   $('timer-label').textContent = 'remaining';
   unlockExam();
 
+  const courseMeta = courseInfo(attempt.courseId || attempt.exam.courseId || state.courseId);
+  const modeTag = courseMeta.modeLabel || (attempt.exam.paperTitle && attempt.exam.paperTitle !== 'Mid-semester CBT' ? attempt.exam.paperTitle : '');
   $('bar-course').textContent = attempt.exam.courseCode;
-  $('bar-title').textContent = attempt.exam.courseTitle;
-  document.title = `${attempt.exam.courseCode} — Computer-based examination`;
+  $('bar-title').textContent = modeTag ? `${attempt.exam.courseTitle} · ${modeTag}` : attempt.exam.courseTitle;
+  document.title = modeTag
+    ? `${attempt.exam.courseCode} ${modeTag} — Computer-based examination`
+    : `${attempt.exam.courseCode} — Computer-based examination`;
   state.courseId = attempt.courseId || attempt.exam.courseId || state.courseId;
   $('folio-of').textContent = `of ${state.total}`;
   $('rail-count').textContent = `0 of ${state.total}`;
@@ -1055,10 +1123,13 @@ async function showReceipt(payload) {
 
 function paintReceipt(receipt) {
   const expired = Boolean(receipt.timeExpired);
+  const modeTag = receipt.exam.paperTitle && receipt.exam.paperTitle !== 'Mid-semester CBT' ? `${receipt.exam.paperTitle} · ` : '';
   $('receipt-eyebrow').textContent = expired
-    ? `${receipt.exam.courseCode} · Submitted automatically`
-    : `${receipt.exam.courseCode} · Submission complete`;
-  document.title = `${receipt.exam.courseCode} — Computer-based examination`;
+    ? `${receipt.exam.courseCode} · ${modeTag}Submitted automatically`
+    : `${receipt.exam.courseCode} · ${modeTag}Submission complete`;
+  document.title = modeTag
+    ? `${receipt.exam.courseCode} ${receipt.exam.paperTitle} — Computer-based examination`
+    : `${receipt.exam.courseCode} — Computer-based examination`;
   $('receipt-title').textContent = expired ? 'Time is up' : 'Exam submitted';
   $('receipt-sub').textContent = expired
     ? 'Your answers were submitted automatically. Results are issued as PDFs and are never shown on screen.'

@@ -23,6 +23,13 @@ const ARTIFACT_SUFFIX = {
   review: 'review',
 };
 
+function paperSlugFor(paperTitle) {
+  const lower = String(paperTitle || '').toLowerCase();
+  if (lower.includes('mock test')) return 'mock-test';
+  if (lower.includes('mock exam')) return 'mock-exam';
+  return 'mid-semester';
+}
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -106,9 +113,15 @@ class Store {
     const isDefault = id === DEFAULT_COURSE_ID;
     return {
       id,
+      group: (meta && meta.group) || id,
       code: (isDefault && this.config.courseCode) || (meta && meta.code) || 'CHE 101',
       title: (isDefault && this.config.courseTitle) || (meta && meta.title) || 'Chemistry 101',
       paperTitle: (isDefault && this.config.paperTitle) || (meta && meta.paperTitle) || 'Mid-semester CBT',
+      mode: (meta && meta.mode) || null,
+      modeLabel: (meta && meta.modeLabel) || null,
+      modeHint: (meta && meta.modeHint) || null,
+      durationMinutes: isDefault ? this.config.durationMinutes : (meta && meta.durationMinutes) || this.config.durationMinutes,
+      paperLength: this.config.paperLength,
       refPrefix: (meta && meta.refPrefix) || 'CH101',
       placeholder: (meta && meta.placeholder) || 'NIF/CHE/00000',
       topics: (bank && bank.topics) || (meta && meta.topics),
@@ -194,7 +207,8 @@ class Store {
     });
 
     const startedAt = new Date();
-    const deadline = new Date(startedAt.getTime() + this.config.durationMinutes * 60_000);
+    const durationMinutes = course.durationMinutes;
+    const deadline = new Date(startedAt.getTime() + durationMinutes * 60_000);
     const attempt = {
       id: `att_${crypto.randomBytes(8).toString('hex')}`,
       courseId,
@@ -203,7 +217,7 @@ class Store {
       seed,
       bankVersion: bank.version,
       paperLength: paper.length,
-      durationMinutes: this.config.durationMinutes,
+      durationMinutes,
       createdAt: startedAt.toISOString(),
       startedAt: startedAt.toISOString(),
       deadline: deadline.toISOString(),
@@ -424,7 +438,7 @@ class Store {
     const attempt = this.attempts.get(id);
     if (!attempt || !attempt.submitted || !attempt.reference) throw new HttpError(404, 'No result for this attempt.');
     const course = this.courseFor(attempt.courseId);
-    const filename = this.filenameFor(attempt.reference, kind, course.code);
+    const filename = this.filenameFor(attempt.reference, kind, course.code, course.paperTitle);
     return {
       attempt,
       file: path.join(this.resultsDir, filename),
@@ -432,9 +446,10 @@ class Store {
     };
   }
 
-  filenameFor(reference, kind, courseCode = this.config.courseCode) {
+  filenameFor(reference, kind, courseCode = this.config.courseCode, paperTitle = this.config.paperTitle) {
     const slug = String(courseCode || 'CHE 101').replace(/[^A-Za-z0-9]+/g, '').toUpperCase() || 'CHE101';
-    return `${slug}-mid-semester-${ARTIFACT_SUFFIX[kind]}-${reference}.pdf`;
+    const paperSlug = paperSlugFor(paperTitle);
+    return `${slug}-${paperSlug}-${ARTIFACT_SUFFIX[kind]}-${reference}.pdf`;
   }
 
   receipt(id) {
